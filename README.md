@@ -55,14 +55,15 @@ Everything lives in `%LOCALAPPDATA%\IsleVulnonaTracker\`. Edit `settings.json` w
 | `remember_last_map_url` | `true` | Set to `false` to always open `map_url` as written |
 | `input_method` | `"events"` | How the code is entered into Vulnona. See below |
 | `input_selector` | `"#current_pos"` | The Location box on the page. Only change this if Vulnona renames it |
+| `search_button_selector` | `"#current_pos_submit"` | The magnifier button clicked after filling the box. `""` presses Enter instead |
 | `poll_interval_seconds` | `0.25` | How often the clipboard is checked |
 | `firefox_binary` | `""` | Path to `firefox.exe` if Firefox isn't found automatically |
 | `window` | saved | Last window position and size. Delete it to reset |
 
 ### If the pin doesn't move
 
-The default `input_method`, `"events"`, fills the Location box the way a paste plus Enter would, without
-taking keyboard focus away from the game. If Vulnona ever stops reacting to it, try:
+The default `input_method`, `"events"`, fills the Location box the way a paste would and clicks the magnifier
+button, without taking keyboard focus away from the game. If Vulnona ever stops reacting to it, try:
 
 * `"paste"`: pastes the real clipboard into the box, exactly like Ctrl+V by hand
 * `"typing"`: types the code into the box and presses Enter

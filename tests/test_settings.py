@@ -47,6 +47,16 @@ def test_valid_values_are_kept(tmp_path):
     assert (s.input_method, s.poll_interval_seconds, s.window) == ("paste", 0.5, window)
 
 
+def test_search_button_setting(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"search_button_selector": 42}))
+    assert SettingsStore(path).load().search_button_selector == "#current_pos_submit"
+    path.write_text(json.dumps({"search_button_selector": ""}))   # empty = press Enter instead
+    assert SettingsStore(path).load().search_button_selector == ""
+    path.write_text(json.dumps({"map_url": "https://vulnona.com/game/map/"}))  # older file without the key
+    assert SettingsStore(path).load().search_button_selector == "#current_pos_submit"
+
+
 def test_update_merges_and_keeps_manual_edits(tmp_path):
     path = tmp_path / "settings.json"
     store = SettingsStore(path)

@@ -27,12 +27,13 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlsplit
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 APP_NAME = "IsleVulnonaTracker"
 APP_TITLE = "Isle Vulnona Tracker"
 DEFAULT_MAP_URL = "https://vulnona.com/game/map/#map=Gateway_v0.21.7"
 DEFAULT_INPUT_SELECTOR = "#current_pos"
+DEFAULT_SEARCH_BUTTON_SELECTOR = "#current_pos_submit"
 INPUT_METHODS = ("events", "paste", "typing")
 
 log = logging.getLogger(APP_NAME)
@@ -91,6 +92,7 @@ class Settings:
     map_url: str = DEFAULT_MAP_URL
     remember_last_map_url: bool = True
     input_selector: str = DEFAULT_INPUT_SELECTOR
+    search_button_selector: str = DEFAULT_SEARCH_BUTTON_SELECTOR
     input_method: str = "events"
     poll_interval_seconds: float = 0.25
     firefox_binary: str = ""
@@ -108,6 +110,8 @@ class Settings:
             s.remember_last_map_url = defaults.remember_last_map_url
         if not isinstance(s.input_selector, str) or not s.input_selector.strip():
             s.input_selector = defaults.input_selector
+        if not isinstance(s.search_button_selector, str):  # "" means: press Enter instead
+            s.search_button_selector = defaults.search_button_selector
         if s.input_method not in INPUT_METHODS:
             log.warning("settings: input_method must be one of %s; using 'events'", ", ".join(INPUT_METHODS))
             s.input_method = defaults.input_method
@@ -322,10 +326,11 @@ user_pref("browser.tabs.warnOnClose", false);
 user_pref("browser.sessionstore.resume_from_crash", false);
 """
 
-# Fills the Location box the way a paste followed by Enter would, without
-# moving keyboard focus. Covers paste, input, change, Enter and submit handlers.
+# Fills the Location box like a paste, then clicks the search button, all
+# without moving keyboard focus. If the button isn't found it falls back to
+# simulated Enter and submit events. Returns "clicked" or "enter".
 FILL_SCRIPT = r"""
-const el = arguments[0], text = arguments[1];
+const el = arguments[0], text = arguments[1], buttonSelector = arguments[2];
 const fire = (ev, extra) => {
   for (const [k, v] of Object.entries(extra || {})) {
     try { Object.defineProperty(ev, k, {get: () => v}); } catch (e) {}
@@ -338,6 +343,11 @@ try { fire(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboa
 el.value = text;
 fire(new InputEvent('input', {bubbles: true, inputType: 'insertFromPaste', data: text}));
 fire(new Event('change', {bubbles: true}));
+const button = buttonSelector ? document.querySelector(buttonSelector) : null;
+if (button) {
+  button.click();  // same as clicking the magnifier by hand
+  return 'clicked';
+}
 for (const type of ['keydown', 'keypress', 'keyup']) {
   fire(new KeyboardEvent(type, {key: 'Enter', code: 'Enter', bubbles: true, cancelable: true}),
        {keyCode: 13, which: 13, charCode: type === 'keypress' ? 13 : 0});
@@ -348,7 +358,7 @@ if (el.form) {
   el.form.addEventListener('submit', e => { if (e === ev) e.preventDefault(); }, {once: true});
   el.form.dispatchEvent(ev);
 }
-return el.value;
+return 'enter';
 """
 
 
@@ -382,6 +392,7 @@ class MapBrowser:
         self.headless = headless
         self.is_map_url = is_map_url
         self.driver = None
+        self._warned_no_button = False
 
     @property
     def running(self) -> bool:
@@ -472,7 +483,11 @@ class MapBrowser:
 
         method = self.settings.input_method
         if method == "events":
-            self.driver.execute_script(FILL_SCRIPT, box, text)
+            button = self.settings.search_button_selector
+            result = self.driver.execute_script(FILL_SCRIPT, box, text, button)
+            if button and result != "clicked" and not self._warned_no_button:
+                self._warned_no_button = True
+                log.warning("Search button %s not found on the page; pressing Enter instead", button)
         elif method == "typing":
             self.driver.execute_script("arguments[0].value = '';", box)
             box.send_keys(text + Keys.ENTER)
@@ -823,7 +838,7 @@ class TrayApp:
 
 SELF_TEST_PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>isle-selftest</title></head><body>
-<form id="f"><input type="text" id="current_pos" value="" wrap="off" placeholder="xxx, yyy"></form>
+<form id="f"><input type="text" id="current_pos" value="" wrap="off" placeholder="xxx, yyy"><input type="submit" value="S" id="current_pos_submit"></form>
 <script>
 window.__events = [];
 const el = document.getElementById('current_pos');
@@ -832,9 +847,11 @@ for (const t of ['paste', 'input', 'change', 'keydown', 'keypress', 'keyup']) {
     type: t, value: el.value, key: e.key || null, keyCode: e.keyCode || 0,
     clip: e.clipboardData ? e.clipboardData.getData('text/plain') : null}));
 }
+document.getElementById('current_pos_submit').addEventListener('click',
+  e => window.__events.push({type: 'click', value: el.value}));
 document.getElementById('f').addEventListener('submit', e => {
-  // With __letSubmit set, the page does not cancel the submit itself, so a
-  // real submission would reload the page and wipe __events.
+  // Like Vulnona, the page cancels its own submit. With __letSubmit set it
+  // doesn't, so a real submission would reload the page and wipe __events.
   if (!window.__letSubmit) e.preventDefault();
   window.__events.push({type: 'submit', value: el.value});
 });
@@ -844,24 +861,39 @@ document.getElementById('f').addEventListener('submit', e => {
 SELF_TEST_CODE = "-396,757.688, -20,889.048, 27,760.469"
 
 
-def _check_events(events: list, method: str) -> list:
+# (name, input_method, search_button_selector, page lets submits through)
+SELF_TEST_CASES = {
+    1: [("events-button", "events", DEFAULT_SEARCH_BUTTON_SELECTOR, False),
+        ("events-enter", "events", "", True),
+        ("typing", "typing", DEFAULT_SEARCH_BUTTON_SELECTOR, False)],
+    2: [("events-button", "events", DEFAULT_SEARCH_BUTTON_SELECTOR, False)],
+}
+
+
+def _check_events(events: list, case: str) -> list:
     problems = []
 
     def has(predicate) -> bool:
         return any(predicate(e) for e in events)
 
-    if not has(lambda e: e["type"] in ("input", "keyup") and e["value"] == SELF_TEST_CODE):
-        problems.append(f"{method}: box never held the full code")
-    if not has(lambda e: e["type"] == "keydown" and e["key"] == "Enter" and e["keyCode"] == 13):
-        problems.append(f"{method}: no Enter keydown with keyCode 13")
-    if method == "events":
+    def need(ok: bool, what: str) -> None:
+        if not ok:
+            problems.append(f"{case}: {what}")
+
+    need(has(lambda e: e["type"] in ("input", "keyup") and e["value"] == SELF_TEST_CODE),
+         "box never held the full code")
+    need(has(lambda e: e["type"] == "submit" and e["value"] == SELF_TEST_CODE),
+         "form was not submitted with the full code")
+    if case.startswith("events"):
         # Firefox empties clipboardData on synthetic paste events, so only check it fired.
-        if not has(lambda e: e["type"] == "paste"):
-            problems.append("events: no paste event")
-        if not has(lambda e: e["type"] == "change"):
-            problems.append("events: no change event")
-        if not has(lambda e: e["type"] == "submit" and e["value"] == SELF_TEST_CODE):
-            problems.append("events: no submit event")
+        need(has(lambda e: e["type"] == "paste"), "no paste event")
+        need(has(lambda e: e["type"] == "change"), "no change event")
+    if case == "events-button":
+        need(has(lambda e: e["type"] == "click" and e["value"] == SELF_TEST_CODE), "search button not clicked")
+        need(not has(lambda e: e["type"] == "keydown"), "sent Enter even though the button was clicked")
+    else:
+        need(has(lambda e: e["type"] == "keydown" and e["key"] == "Enter" and e["keyCode"] == 13),
+             "no Enter keydown with keyCode 13")
     return problems
 
 
@@ -877,21 +909,22 @@ def self_test(report_path: Optional[str]) -> int:
             browser = MapBrowser(profile, settings, headless=True, is_map_url=lambda u: "isle-selftest" in u)
             try:
                 browser.start()
-                for method in ("events", "typing") if run == 1 else ("events",):
+                for case, method, button, let_submit in SELF_TEST_CASES[run]:
                     settings.input_method = method
-                    token = f"{run}-{method}"
+                    settings.search_button_selector = button
+                    token = f"{run}-{case}"
                     browser.driver.execute_script(
                         "window.__events = []; window.__letSubmit = arguments[0]; window.__token = arguments[1];"
-                        "document.getElementById('current_pos').value = '';", method == "events", token)
+                        "document.getElementById('current_pos').value = '';", let_submit, token)
                     browser.send(SELF_TEST_CODE)
                     time.sleep(0.5)  # give a (wrong) form submission time to reload the page
                     events = browser.driver.execute_script(
                         "return window.__token === arguments[0] ? window.__events : null;", token)
-                    report["checks"][f"run{run}_{method}"] = events
+                    report["checks"][f"run{run}_{case}"] = events
                     if events is None:
-                        report["problems"].append(f"{method}: the form was really submitted (page reloaded)")
+                        report["problems"].append(f"{case}: the form was really submitted (page reloaded)")
                     else:
-                        report["problems"] += _check_events(events, method)
+                        report["problems"] += _check_events(events, case)
                 report["checks"][f"run{run}_rect"] = browser.window_rect()
             except Exception as exc:
                 report["problems"].append(f"run {run}: {type(exc).__name__}: {short_error(exc)}")
