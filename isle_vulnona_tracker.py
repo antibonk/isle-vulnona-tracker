@@ -886,7 +886,7 @@ def self_test(report_path: Optional[str]) -> int:
     text = json.dumps(report, indent=2)
     if report_path and report_path != "-":
         Path(report_path).write_text(text, encoding="utf-8")
-    elif sys.stdout is not None:
+    if sys.stdout is not None:
         print(text)
     return 0 if report["ok"] else 1
 
