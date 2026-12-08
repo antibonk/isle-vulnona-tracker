@@ -40,7 +40,7 @@ jobs:
       - name: Build exe
         run: |
           python isle_vulnona_tracker.py --write-icon build/icon.ico
-          pyinstaller --noconfirm --onefile --windowed --name IsleVulnonaTracker --icon build/icon.ico --collect-data selenium isle_vulnona_tracker.py
+          pyinstaller --noconfirm --onefile --windowed --name IsleVulnonaTracker --icon build/icon.ico --collect-all selenium isle_vulnona_tracker.py
 
       - name: Firefox self-test (built exe)
         timeout-minutes: 5
@@ -52,7 +52,7 @@ jobs:
 
       - name: Upload self-test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: selftest-reports
           path: |
@@ -61,7 +61,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload exe
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: IsleVulnonaTracker
           path: dist/IsleVulnonaTracker.exe

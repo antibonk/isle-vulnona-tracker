@@ -389,9 +389,11 @@ class MapBrowser:
 
     def start(self) -> None:
         _configure_selenium_environment()
-        from selenium import webdriver
+        # Direct module imports (not selenium.webdriver.Firefox, which is lazily
+        # loaded) so PyInstaller can see them.
         from selenium.webdriver.firefox.options import Options
         from selenium.webdriver.firefox.service import Service
+        from selenium.webdriver.firefox.webdriver import WebDriver as FirefoxDriver
 
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         (self.profile_dir / "user.js").write_text(USER_JS, encoding="utf-8")
@@ -410,7 +412,7 @@ class MapBrowser:
         service = Service(log_output=subprocess.DEVNULL, **service_kwargs)
 
         log.info("Starting Firefox (profile: %s)", self.profile_dir)
-        self.driver = webdriver.Firefox(options=options, service=service)
+        self.driver = FirefoxDriver(options=options, service=service)
         if not self.headless:
             self._restore_window()
         self.driver.get(self.settings.map_url)

@@ -84,7 +84,7 @@ Build the exe:
 
 ```
 python isle_vulnona_tracker.py --write-icon build/icon.ico
-pyinstaller --noconfirm --onefile --windowed --name IsleVulnonaTracker --icon build/icon.ico --collect-data selenium isle_vulnona_tracker.py
+pyinstaller --noconfirm --onefile --windowed --name IsleVulnonaTracker --icon build/icon.ico --collect-all selenium isle_vulnona_tracker.py
 ```
 
 GitHub Actions does this on every push and runs the same Firefox self-test against the built exe.
