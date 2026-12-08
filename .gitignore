@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Build output
+build/
+dist/
+*.spec
+
+# Local data, in case it ends up next to the code
+settings.json
+settings.json.*
+firefox-profile/
+*.log
+selftest*.json

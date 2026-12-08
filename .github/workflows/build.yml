@@ -1,0 +1,74 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write  # needed to publish releases from tags
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Unit tests
+        run: python -m pytest -q
+
+      - name: Firefox self-test (from source)
+        timeout-minutes: 5
+        run: python isle_vulnona_tracker.py --self-test selftest-source.json
+
+      - name: Build exe
+        run: |
+          python isle_vulnona_tracker.py --write-icon build/icon.ico
+          pyinstaller --noconfirm --onefile --windowed --name IsleVulnonaTracker --icon build/icon.ico --collect-data selenium isle_vulnona_tracker.py
+
+      - name: Firefox self-test (built exe)
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist/IsleVulnonaTracker.exe -ArgumentList '--self-test', 'selftest-exe.json' -Wait -PassThru
+          if (Test-Path selftest-exe.json) { Get-Content selftest-exe.json } else { Write-Host 'No report written' }
+          if ($p.ExitCode -ne 0) { throw "Self-test failed with exit code $($p.ExitCode)" }
+
+      - name: Upload self-test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-reports
+          path: |
+            selftest-*.json
+            selftest-*.json.log
+          if-no-files-found: ignore
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: IsleVulnonaTracker
+          path: dist/IsleVulnonaTracker.exe
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/IsleVulnonaTracker.exe
+          generate_release_notes: true

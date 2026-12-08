@@ -1,0 +1,3 @@
+selenium==4.54.0
+pystray==0.19.5
+pillow==13.0.0
