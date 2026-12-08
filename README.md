@@ -88,7 +88,8 @@ pyinstaller --noconfirm --onefile --windowed --name IsleVulnonaTracker --icon bu
 ```
 
 GitHub Actions does this on every push and runs the same Firefox self-test against the built exe.
-Pushing a tag like `v0.2.0` publishes a release with the exe attached.
+To publish a new release, bump `__version__` at the top of `isle_vulnona_tracker.py` and push to `main`.
+The build creates the `v` tag and the release with the exe attached.
 
 ## Credits
 
