@@ -342,7 +342,12 @@ for (const type of ['keydown', 'keypress', 'keyup']) {
   fire(new KeyboardEvent(type, {key: 'Enter', code: 'Enter', bubbles: true, cancelable: true}),
        {keyCode: 13, which: 13, charCode: type === 'keypress' ? 13 : 0});
 }
-if (el.form) fire(new Event('submit', {bubbles: true, cancelable: true}));
+if (el.form) {
+  // Let the page's submit handlers run, but never let our event navigate away.
+  const ev = new Event('submit', {bubbles: true, cancelable: true});
+  el.form.addEventListener('submit', e => { if (e === ev) e.preventDefault(); }, {once: true});
+  el.form.dispatchEvent(ev);
+}
 return el.value;
 """
 
@@ -826,7 +831,10 @@ for (const t of ['paste', 'input', 'change', 'keydown', 'keypress', 'keyup']) {
     clip: e.clipboardData ? e.clipboardData.getData('text/plain') : null}));
 }
 document.getElementById('f').addEventListener('submit', e => {
-  e.preventDefault(); window.__events.push({type: 'submit', value: el.value});
+  // With __letSubmit set, the page does not cancel the submit itself, so a
+  // real submission would reload the page and wipe __events.
+  if (!window.__letSubmit) e.preventDefault();
+  window.__events.push({type: 'submit', value: el.value});
 });
 </script></body></html>
 """
@@ -845,8 +853,9 @@ def _check_events(events: list, method: str) -> list:
     if not has(lambda e: e["type"] == "keydown" and e["key"] == "Enter" and e["keyCode"] == 13):
         problems.append(f"{method}: no Enter keydown with keyCode 13")
     if method == "events":
-        if not has(lambda e: e["type"] == "paste" and e["clip"] == SELF_TEST_CODE):
-            problems.append("events: paste event did not carry the code")
+        # Firefox empties clipboardData on synthetic paste events, so only check it fired.
+        if not has(lambda e: e["type"] == "paste"):
+            problems.append("events: no paste event")
         if not has(lambda e: e["type"] == "change"):
             problems.append("events: no change event")
         if not has(lambda e: e["type"] == "submit" and e["value"] == SELF_TEST_CODE):
@@ -868,11 +877,19 @@ def self_test(report_path: Optional[str]) -> int:
                 browser.start()
                 for method in ("events", "typing") if run == 1 else ("events",):
                     settings.input_method = method
-                    browser.driver.execute_script("window.__events = []; document.getElementById('current_pos').value = '';")
+                    token = f"{run}-{method}"
+                    browser.driver.execute_script(
+                        "window.__events = []; window.__letSubmit = arguments[0]; window.__token = arguments[1];"
+                        "document.getElementById('current_pos').value = '';", method == "events", token)
                     browser.send(SELF_TEST_CODE)
-                    events = browser.driver.execute_script("return window.__events;")
+                    time.sleep(0.5)  # give a (wrong) form submission time to reload the page
+                    events = browser.driver.execute_script(
+                        "return window.__token === arguments[0] ? window.__events : null;", token)
                     report["checks"][f"run{run}_{method}"] = events
-                    report["problems"] += _check_events(events, method)
+                    if events is None:
+                        report["problems"].append(f"{method}: the form was really submitted (page reloaded)")
+                    else:
+                        report["problems"] += _check_events(events, method)
                 report["checks"][f"run{run}_rect"] = browser.window_rect()
             except Exception as exc:
                 report["problems"].append(f"run {run}: {type(exc).__name__}: {short_error(exc)}")
